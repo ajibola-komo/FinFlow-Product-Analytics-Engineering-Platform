@@ -12,7 +12,7 @@ from src.logic.helper_functions import (signup_completion_events, app_login_even
                                         wallet_activation_events, review_plan_options_events, plan_selection_events, plan_ids_allocation, build_investment_creation_users_dataframe,
                                         investment_creation_events, get_customer_behaviour_segment, create_engagement_events, review_current_investment_events, create_wallet_funding_events,
                                         new_investment_creation, early_withdrawal_requests_events, vested_investments_events, vested_investments_proceeds_transfer_events,
-                                         assets_sale_events, assets_sale_investment_proceeds_wallet_transfer_events )
+                                         assets_sale_events, assets_sale_investment_proceeds_wallet_transfer_events, wallet_withdrawal_events )
 from src.logic.EventContext import (load_event_context)
 
 RUN_COUNTER = 1
@@ -32,58 +32,6 @@ def generate_facts(conn, num_of_events):
         conn.execute(create_fact_transaction_table)
 
     RUN_COUNTER +=1
-
-    #let's simulate wallet withdrawals for recently matured investments
-    recently_redeemed_investments_df = conn.execute(''' 
-    with get_balance as (SELECT f.user_id, u.customer_behaviour_segment, w.current_balance, ROW_NUMBER() OVER(
-                                    PARTITION BY f.user_id
-                                    ORDER BY f.transaction_timestamp desc) as rank
-                from fact_transaction f inner join fact_wallet_balance w on f.user_id = w.user_id 
-                inner join dim_user u on f.user_id = u.user_id where transaction_type_id = 4
-                )
-                SELECT user_id, customer_behaviour_segment, current_balance FROM get_balance where rank = 1 ''').df()
-
-    withdrawal_probabilities = (
-        recently_redeemed_investments_df["customer_behaviour_segment"]
-        .map(
-            lambda segment: CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment][
-                "withdrawal_probability"
-            ]
-        )
-    )
-
-    recently_redeemed_investments_df['withdraws_returns'] = np.random.random(size=len(recently_redeemed_investments_df)) <= withdrawal_probabilities
-    recently_redeemed_investments_df['reinvests_returns'] = ~recently_redeemed_investments_df['withdraws_returns']
-
-    withdrawal_mask = recently_redeemed_investments_df['withdraws_returns'] == True
-    reinvestment_mask = recently_redeemed_investments_df['reinvests_returns'] == True
-
-    recently_redeemed_investments_df['withdrawal_percentage'] = np.nan
-    recently_redeemed_investments_df['reinvestment_percentage'] = np.nan
-    
-
-    recently_redeemed_investments_df.loc[withdrawal_mask,'withdrawal_percentage'] = [np.random.randint(CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment]['withdrawal_percentage'][0],CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment]['withdrawal_percentage'][1])
-                                                                                      for segment in recently_redeemed_investments_df['customer_behaviour_segment'].loc[withdrawal_mask]]
-
-
-    recently_redeemed_investments_df.loc[reinvestment_mask,'reinvestment_percentage'] = [np.random.randint(CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment]['reinvestment_percentage'][0],CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment]['reinvestment_percentage'][1])
-                                                                                          for segment in recently_redeemed_investments_df['customer_behaviour_segment'].loc[reinvestment_mask]]
-
-    withdrawals_df = recently_redeemed_investments_df[withdrawal_mask]
-    reinvestments_df = recently_redeemed_investments_df[reinvestment_mask]
-
-    successful_withdrawals_frac = np.random.uniform(0.9, 0.98)
-    successful_reinvestments_frac = np.random.uniform(0.9,0.96)
-
-    successful_withdrawals_df = withdrawals_df.sample(frac=successful_withdrawals_frac)
-    unsuccessful_withdrawals_df = withdrawals_df.drop(index=successful_withdrawals_df.index)
-
-    successful_reinvestments_df = reinvestments_df.sample(frac=successful_reinvestments_frac)
-    unsuccessful_reinvestments_df = reinvestments_df.drop(index=successful_reinvestments_df.index)
-
-    
-
-    
 
     #populate all possible signups within the project duration
     users_data = conn.execute(f'''SELECT user_id, signup_date, kyc_completed, is_activated_user, wallet_activation_timeframe, customer_behaviour_segment, device_type, supposed_activation_date,
@@ -640,6 +588,78 @@ def generate_facts(conn, num_of_events):
         "review_current_investment_date"
     ]
 )
+    start_position = end_position
+
+    #let's simulate wallet withdrawals for recently matured investments
+    recently_redeemed_investments_df = conn.execute(f''' 
+        with get_balance as (SELECT f.user_id, w.wallet_id, u.customer_behaviour_segment, w.current_balance, transaction_timestamp, device_type, ROW_NUMBER() OVER(
+                                        PARTITION BY f.user_id
+                                        ORDER BY f.transaction_timestamp desc) as rank
+                    from fact_transaction f inner join fact_wallet_balance w on f.user_id = w.user_id 
+                    inner join dim_user u on f.user_id = u.user_id where transaction_type_id = 4 and transaction_timestamp between '{DEFAULT_TRANSACTION_START_DATE}' and '{DEFAULT_TRANSACTION_END_DATE}'
+                    )
+                    SELECT user_id, wallet_id, customer_behaviour_segment, current_balance, transaction_timestamp FROM get_balance where rank = 1  and current_balance > 0''').df()
+    
+    withdrawal_probabilities = (
+            recently_redeemed_investments_df["customer_behaviour_segment"]
+            .map(
+                lambda segment: CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment][
+                    "withdrawal_probability"
+                ]
+            )
+        )
+    
+    time_to_action_probability = (
+            recently_redeemed_investments_df["customer_behaviour_segment"]
+                    .map(
+                        lambda segment: CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment][
+                            "minutes_to_post_vesting_action"
+                        ]
+                    )
+        )
+    
+    random_offset = np.array([
+        np.random.randint(*time_range)
+        for time_range in time_to_action_probability
+    ])
+    
+    recently_redeemed_investments_df['withdraws_returns'] = np.random.random(size=len(recently_redeemed_investments_df)) <= withdrawal_probabilities
+    recently_redeemed_investments_df['reinvests_returns'] = ~recently_redeemed_investments_df['withdraws_returns']
+    
+    recently_redeemed_investments_df['action_time'] = recently_redeemed_investments_df['transaction_timestamp'] + pd.to_timedelta(random_offset,unit="m")
+    
+    withdrawal_mask = recently_redeemed_investments_df['withdraws_returns'] == True
+    reinvestment_mask = recently_redeemed_investments_df['reinvests_returns'] == True
+    
+    recently_redeemed_investments_df['withdrawal_percentage'] = np.nan
+    recently_redeemed_investments_df['reinvestment_percentage'] = np.nan
+        
+    
+    recently_redeemed_investments_df.loc[withdrawal_mask,'withdrawal_percentage'] = [np.random.randint(CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment]['withdrawal_percentage'][0],CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment]['withdrawal_percentage'][1])
+                                                                                          for segment in recently_redeemed_investments_df['customer_behaviour_segment'].loc[withdrawal_mask]]
+    
+    
+    recently_redeemed_investments_df.loc[reinvestment_mask,'reinvestment_percentage'] = [np.random.randint(CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment]['reinvestment_percentage'][0],CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment]['reinvestment_percentage'][1])
+                                                                                              for segment in recently_redeemed_investments_df['customer_behaviour_segment'].loc[reinvestment_mask]]
+    
+    withdrawals_df = recently_redeemed_investments_df[withdrawal_mask]
+    reinvestments_df = recently_redeemed_investments_df[reinvestment_mask]
+    
+    successful_withdrawals_frac = np.random.uniform(0.9, 0.98)
+    successful_reinvestments_frac = np.random.uniform(0.9,0.96)
+    
+    successful_withdrawals_df = withdrawals_df.sample(frac=successful_withdrawals_frac)
+    unsuccessful_withdrawals_df = withdrawals_df.drop(index=successful_withdrawals_df.index)
+    
+    successful_reinvestments_df = reinvestments_df.sample(frac=successful_reinvestments_frac)
+    unsuccessful_reinvestments_df = reinvestments_df.drop(index=successful_reinvestments_df.index)
+
+    return_dict = wallet_withdrawal_events(conn, context, successful_withdrawals_df, unsuccessful_reinvestments_df, last_transaction_id, wallet_ids, user_ids, transaction_statuses,
+                                           transaction_amounts, event_type_ids, transaction_type_ids, is_money_movement_activities, event_time, 
+                                           device_types, transaction_ids, start_position)
+
+    last_transaction_id = return_dict['last_transaction_id']
+    end_position = return_dict['updated_end_position']
 
     
     print("Null date values ", pd.isna(event_time[:end_position]).sum())

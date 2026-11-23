@@ -187,7 +187,8 @@ CUSTOMER_BEHAVIOUR_SEGMENT_MAP = {
         'withdrawal_probability':0.15,
         'reinvestment_probability':0.85,
         'wallet_proceeds_withrawal_percentage':[0.05,0.2],
-        'wallet_proceeds_reinvestment_percentage':[0.8,0.95]
+        'wallet_proceeds_reinvestment_percentage':[0.8,0.95],
+        'minutes_to_post_vesting_action':[0,4350]
     },
     'High_Engagement_Low_Balance':{
         'monthly_logins':[15,30],
@@ -206,7 +207,8 @@ CUSTOMER_BEHAVIOUR_SEGMENT_MAP = {
         'withdrawal_probability':0.25,
         'reinvestment_probability':0.75,
         'wallet_proceeds_withrawal_percentage':[0.15,0.35],
-        'wallet_proceeds_reinvestment_percentage':[0.65,0.85]
+        'wallet_proceeds_reinvestment_percentage':[0.65,0.85],
+        'minutes_to_post_vesting_action':[1440, 10080]
     },
 
     'Moderate_Engagement_High_Balance':{
@@ -226,7 +228,8 @@ CUSTOMER_BEHAVIOUR_SEGMENT_MAP = {
         'withdrawal_probability':0.25,
         'reinvestment_probability':0.75,
         'wallet_proceeds_withrawal_percentage':[0.1,0.3],
-        'wallet_proceeds_reinvestment_percentage':[0.7,0.90]
+        'wallet_proceeds_reinvestment_percentage':[0.7,0.90],
+        'minutes_to_post_vesting_action':[2880, 20160]
     },
 
     'Moderate_Engagement_Low_Balance':{
@@ -246,7 +249,8 @@ CUSTOMER_BEHAVIOUR_SEGMENT_MAP = {
         'withdrawal_probability':0.4,
         'reinvestment_probability':0.6,
         'wallet_proceeds_withrawal_percentage':[0.25,0.5],
-        'wallet_proceeds_reinvestment_percentage':[0.5,0.75]
+        'wallet_proceeds_reinvestment_percentage':[0.5,0.75],
+        'minutes_to_post_vesting_action':[4320, 30240]
     },
 
     'Low_Engagement_High_Balance':{
@@ -266,7 +270,8 @@ CUSTOMER_BEHAVIOUR_SEGMENT_MAP = {
         'withdrawal_probability':0.35,
         'reinvestment_probability':0.65,
         'wallet_proceeds_withrawal_percentage':[0.2,0.45],
-        'wallet_proceeds_reinvestment_percentage':[0.55,0.80]
+        'wallet_proceeds_reinvestment_percentage':[0.55,0.80],
+        'minutes_to_post_vesting_action':[7200, 43200]
     },
 
     'Low_Engagement_Low_Balance':{
@@ -286,7 +291,8 @@ CUSTOMER_BEHAVIOUR_SEGMENT_MAP = {
         'withdrawal_probability':0.6,
         'reinvestment_probability':0.4,
         'wallet_proceeds_withrawal_percentage':[0.4,0.7],
-        'wallet_proceeds_reinvestment_percentage':[0.3,0.6]
+        'wallet_proceeds_reinvestment_percentage':[0.3,0.6],
+        'minutes_to_post_vesting_action':[10080, 64800]
     }
 }
 

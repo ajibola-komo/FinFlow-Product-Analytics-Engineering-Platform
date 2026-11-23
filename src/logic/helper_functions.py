@@ -1136,9 +1136,116 @@ def assets_sale_investment_proceeds_wallet_transfer_events(conn:DuckDBPyConnecti
         'saleable_investments_df':saleable_investment_df
     }
 
-def wallet_withdrawal_events(conn:DuckDBPyConnection, recently_redeemed_investments_df:pd.DataFrame) -> None:
+def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wallet_withdrawal_df:pd.DataFrame, unsuccessful_wallet_withdrawal_df:pd.DataFrame,
+                             last_transaction_id:int, wallet_ids:list[int], user_ids:list[int], transaction_statuses:list[str], transaction_amounts:list[float], event_type_id:list[int], 
+                             transaction_type_id:list[int], is_money_movement_activity:list[bool], event_time:list[pd.Timestamp], device_type:list[str], transaction_ids:list[int],
+                             start_position:int) -> dict:
 
-    recently_redeemed_investments_df = recently_redeemed_investments_df.copy()
+    successful_wallet_withdrawal_df = successful_wallet_withdrawal_df.copy()
+    unsuccessful_wallet_withdrawal_df = unsuccessful_wallet_withdrawal_df.copy()
+
+    if not successful_wallet_withdrawal_df.empty:
+
+        position = start_position
+
+        for index, row in successful_wallet_withdrawal_df.iterrows():
+
+            user_ids[position] = row['user_id']
+            wallet_ids[position] = row['wallet_id']
+            transaction_ids[position] = last_transaction_id + 1
+            event_type_id[position] = context.wallet_withdrawal_event_type_id
+            transaction_type_id[position] = context.wallet_withdrawal_transaction_type_id
+            is_money_movement_activity[position] = True
+
+            wallet_balance_df = get_current_wallet_balance(conn, [row['user_id']])
+            tran_amount = wallet_balance_df['current_balance'].iloc[0] * row['withdrawal_percentage']
+
+            transaction_amounts[position] = tran_amount
+
+            event_time[position] = row['action_time']
+
+            deduct_wallet_balance(conn, [row['user_id']], [tran_amount], [transaction_ids[position]], [event_time[position]])
+
+            device_type[position] = row['device_type']
+
+            transaction_statuses[position] = "success"
+
+
+            position+=1
+            last_transaction_id = last_transaction_id + 1
+    else:
+        position = start_position
+        last_transaction_id = last_transaction_id
+
+    if not unsuccessful_wallet_withdrawal_df.empty:
+
+        position = position
+        last_transaction_id = last_transaction_id
+
+        for index, row in unsuccessful_wallet_withdrawal_df.iterrows():
+
+            user_ids[position] = row['user_id']
+            wallet_ids[position] = row['wallet_id']
+            transaction_ids[position] = last_transaction_id + 1
+            event_type_id[position] = context.wallet_withdrawal_event_type_id
+            transaction_type_id[position] = context.wallet_withdrawal_transaction_type_id
+            is_money_movement_activity[position] = True
+            
+            wallet_balance_df = get_current_wallet_balance(conn, [row['user_id']])
+            tran_amount = wallet_balance_df['current_balance'].iloc[0] * row['withdrawal_percentage']
+            
+            transaction_amounts[position] = tran_amount
+            
+            event_time[position] = row['action_time']
+            
+            device_type[position] = row['device_type']
+            
+            transaction_statuses[position] = "failed"
+            
+            
+            position+=1
+            last_transaction_id = last_transaction_id + 1
+    else:
+        position = position
+        last_transaction_id = last_transaction_id
+
+    return {
+        'updated_end_position':position,
+        'last_transaction_id':last_transaction_id
+    }
+
+
+def reinvestment_events(conn:DuckDBPyConnection, context:any, successful_reinvestments_df:pd.DataFrame, unsuccessful_reinvestments_df:pd.DataFrame,
+                        last_transaction_id:int, wallet_ids:list[int], user_ids:list[int], transaction_statuses:list[str], transaction_amounts:list[float], event_type_id:list[int], 
+                        transaction_type_id:list[int], is_money_movement_activity:list[bool], event_time:list[pd.Timestamp], device_type:list[str], transaction_ids:list[int],
+                        start_position:int) -> dict:
+
+    successful_reinvestments_df = successful_reinvestments_df.copy()
+    unsuccessful_reinvestments_df = unsuccessful_reinvestments_df.copy()
+
+    if not successful_reinvestments_df.empty:
+
+        position = start_position
+        last_transaction_id = last_transaction_id
+
+        for index, row in successful_reinvestments_df.iterrows():
+
+            current_balance_df = get_current_wallet_balance(conn, [row['user_id']])
+
+            tran_amount = current_balance_df['current_balance'].iloc[0] * row['reinvestment_percentage']
+
+            
+
+
+            
+            
+    
+
+
+
+
+
+
 
     
 

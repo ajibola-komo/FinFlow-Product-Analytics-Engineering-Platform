@@ -1217,16 +1217,17 @@ def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wa
 
 def reinvestment_events(conn:DuckDBPyConnection, context:any, successful_reinvestments_df:pd.DataFrame, unsuccessful_reinvestments_df:pd.DataFrame,
                         last_transaction_id:int, wallet_ids:list[int], user_ids:list[int], transaction_statuses:list[str], transaction_amounts:list[float], event_type_id:list[int], 
-                        transaction_type_id:list[int], is_money_movement_activity:list[bool], event_time:list[pd.Timestamp], device_type:list[str], transaction_ids:list[int],
-                        start_position:int) -> dict:
+                        transaction_type_id:list[int], is_money_movement_activity:list[bool], event_time:list[pd.Timestamp], device_type:list[str], transaction_ids:list[int], investment_type:list[str],
+                        investment_ids, last_investment_id,
+                        start_position:int, end_position:int) -> dict:
 
     successful_reinvestments_df = successful_reinvestments_df.copy()
     unsuccessful_reinvestments_df = unsuccessful_reinvestments_df.copy()
 
     if not successful_reinvestments_df.empty:
 
-        position = start_position
-        last_transaction_id = last_transaction_id
+
+        successful_reinvestment_amount = []
 
         for index, row in successful_reinvestments_df.iterrows():
 
@@ -1234,7 +1235,150 @@ def reinvestment_events(conn:DuckDBPyConnection, context:any, successful_reinves
 
             tran_amount = current_balance_df['current_balance'].iloc[0] * row['reinvestment_percentage']
 
-            
+            successful_reinvestment_amount.append(tran_amount)
+
+        successful_reinvestments_df['reinvestment_amount'] = successful_reinvestment_amount
+
+        return_dict = wallet_reinvestment_events(conn,
+                                                 context, start_position, end_position, user_ids, successful_reinvestments_df['user_id'],
+                                                 wallet_ids, event_time, successful_reinvestments_df['action_time'], investment_type, device_type, successful_reinvestments_df['device_type'],
+                                                 is_money_movement_activity, transaction_ids, last_transaction_id, transaction_type_id, event_type_id, transaction_amounts,
+                                                 transaction_statuses, successful_reinvestment_amount, investment_ids, last_investment_id)
+
+        return {
+            'all_investments_df':return_dict['all_investments_df'], 
+            'last_transaction_id':return_dict['last_transaction_id'],'last_investment_id':return_dict['last_investment_id']
+        }
+
+def wallet_reinvestment_events(conn:DuckDBPyConnection, context:any, start_position:int, end_position:int, user_ids:list[int], uids:list[int], wallet_ids:list[int], 
+                            event_times:list[pd.Timestamp],
+                               plan_creation_time:list[pd.Timestamp], investment_type:list[str], device_types:list[str], dtypes:list[str], 
+                               is_money_movement_activities:list[bool], transaction_ids:list[int], last_transaction_id:int, 
+                               transaction_type_ids:list[int], event_type_ids:list[int], transaction_amounts:list[float],transaction_statuses, investment_amounts:list[float],
+                               investment_ids:list[int], last_investment_id:int) -> dict:
+
+
+    if len(uids) == 0:
+        return {
+            'last_transaction_id':last_transaction_id,
+            'all_investments_df':pd.DataFrame(),
+            'updated_end_position':end_position,
+            'last_investment_id':last_investment_id
+        }
+
+    """
+        This function creates new investment creation events for the given users.
+        It returns a dictionary with the following attributes:
+            - all_investment_df: A dataframe with the following attributes:
+                - investment_id
+                - user_id
+                - wallet_id
+                - plan_id
+                - amount_invested
+                - tenure_days
+                - expected_maturity_value
+                - investment_start_date
+                - investment_start_date_id
+                - investment_maturity_date
+                - investment_maturity_date_id
+                - investment_status
+                - is_withdrawn_early
+                - penalty_amount
+                - amount_paid_out
+                - redemption_request_date
+                - early_withdrawal_date
+                - early_withdrawal_date_id
+                - created_at
+                - last_updated_at
+            - last_transaction_id: The last transaction id after creating the new investment creation events.
+    """
+
+    login_time = [pst - timedelta(minutes = np.random.randint(20,35)) for pst in plan_creation_time]
+
+    app_login_events(conn, context, start_position, end_position, user_ids, uids, event_times, login_time, device_types, dtypes, event_type_ids)
+
+    start_position = end_position
+    end_position = start_position + len(uids)
+
+    review_time = [lt + timedelta(minutes = np.random.randint(2,5)) for lt in login_time]
+
+    review_plan_options_events(context, start_position, end_position, user_ids, uids, event_times,review_time, event_type_ids, device_types, dtypes)
+
+    start_position = end_position
+    end_position = start_position + len(uids)
+
+    plan_selection_df = plan_selection_events(context, start_position, end_position, user_ids, uids, event_times, review_time, event_type_ids, device_types, dtypes)
+
+    plan_selection_time = plan_selection_df["plan_selection_time"].tolist()
+
+    start_position = end_position
+    end_position = start_position + len(plan_selection_df)
+
+    
+    plan_ids_allocation_df = plan_ids_allocation(conn, context,uids, investment_type, plan_selection_time)
+    
+    print("Null values in plan_ids_allocation_df plan_selection_time", pd.isna(plan_ids_allocation_df['plan_selection_time']).sum())
+    
+    random_offset = np.random.randint(3,6,size=len(plan_ids_allocation_df))
+    plan_ids_allocation_df["plan_creation_time"] = (plan_ids_allocation_df["plan_selection_time"] + pd.to_timedelta(random_offset,unit="m"))
+    plan_attributes_df = get_plan_attributes(conn, plan_ids_allocation_df["user_id"], plan_ids_allocation_df["plan_id"],plan_ids_allocation_df["unique_id"],plan_ids_allocation_df["plan_creation_time"])
+    plan_ids_allocation_df = plan_ids_allocation_df.merge(plan_attributes_df, how="inner", on=["user_id","unique_id"])
+    
+    plan_ids_allocation_df['expected_maturity_value'] = plan_ids_allocation_df['amount_invested'] * (1 + (plan_ids_allocation_df['interest_rate'] / 100) * plan_ids_allocation_df['tenure_days']/365)
+    user_ids[start_position:end_position] = plan_ids_allocation_df["user_id"]
+    wallet_ids[start_position:end_position] = plan_ids_allocation_df["user_id"]
+    event_times[start_position:end_position] = plan_ids_allocation_df["plan_creation_time"]
+    device_types[start_position:end_position] = dtypes
+    is_money_movement_activities[start_position:end_position] = True
+    transaction_ids[start_position:end_position] = np.arange(last_transaction_id + 1, last_transaction_id + 1 + len(plan_ids_allocation_df))
+    transaction_type_ids[start_position:end_position] = plan_ids_allocation_df["transaction_type_id"]
+    event_type_ids[start_position:end_position] = plan_ids_allocation_df["event_type_id"]
+    transaction_amounts[start_position:end_position] = investment_amounts
+    transaction_statuses[start_position:end_position] = ["success"] * len(plan_ids_allocation_df)
+    investment_ids[start_position:end_position] = np.arange(last_investment_id + 1, last_investment_id + 1 + len(plan_ids_allocation_df))
+    last_investment_id = investment_ids[start_position:end_position].max()
+    
+    
+    deduct_wallet_balance(conn, plan_ids_allocation_df["user_id"], plan_ids_allocation_df['amount_invested'], 
+                              transaction_ids[start_position:end_position], event_times[start_position:end_position])
+    
+        # build dataframe
+    
+    all_investments_df = pd.DataFrame({
+            'investment_id':investment_ids[start_position:end_position],
+            'user_id': plan_ids_allocation_df["user_id"],
+            'wallet_id':plan_ids_allocation_df["wallet_id"],
+            'plan_id':plan_ids_allocation_df["plan_id"],
+            'amount_invested':plan_ids_allocation_df["amount_invested"],
+            'tenure_days':plan_ids_allocation_df["tenure_days"],
+            'expected_maturity_value':plan_ids_allocation_df['expected_maturity_value'],
+            'investment_start_date':plan_ids_allocation_df['investment_start_date'],
+            'investment_start_date_id':(plan_ids_allocation_df['investment_start_date'].dt.strftime("%Y%m%d").astype(int)),
+            'investment_maturity_date':plan_ids_allocation_df['investment_maturity_date'],
+            'investment_maturity_date_id':(plan_ids_allocation_df['investment_maturity_date_id'])
+        })
+    
+    last_transaction_id = transaction_ids[start_position:end_position].max()
+    
+    all_investments_df['investment_status'] = ["Active"] * len(all_investments_df)
+    all_investments_df['is_withdrawn_early'] = [False] * len(all_investments_df)
+    all_investments_df['penalty_amount'] = 0.0
+    all_investments_df['amount_paid_out'] = 0.0
+    all_investments_df['redemption_request_date'] = pd.NaT
+    all_investments_df['early_withdrawal_date'] = pd.NaT
+    all_investments_df['early_withdrawal_date_id'] = pd.NA
+    all_investments_df['created_at'] = all_investments_df['investment_start_date']
+    all_investments_df['last_updated_at'] = all_investments_df['investment_start_date']
+        
+    return {
+        'all_investments_df':all_investments_df, 'last_transaction_id':last_transaction_id,'last_investment_id':last_investment_id
+        }
+
+    
+
+
+
+
 
 
             

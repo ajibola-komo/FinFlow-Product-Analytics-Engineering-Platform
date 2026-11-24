@@ -4,7 +4,7 @@ from src.config.paths import (DDL_FACT_USER_EVENT_PATH, FACT_USER_EVENT_PARQUET_
                               FACT_INVESTMENT_POSITION_PARQUET_PATH, DDL_FACT_INVESTMENT_POSITION_PATH, DDL_FACT_TRANSACTION_PATH, FACT_TRANSACTION_PARQUET_PATH,
                               FACT_WALLET_BALANCE_PARQUET_PATH, USERS_PARQUET_PATH, WALLETS_PARQUET_PATH)
 from src.config.constants import (DEFAULT_TRANSACTION_START_DATE, DEFAULT_TRANSACTION_END_DATE, IMMEDIATE_LOGINS_TIME_FRAME, KYC_ACTIVATION_TIMEFRAME,
-                                  CUSTOMER_BEHAVIOUR_SEGMENT_MAP, MUTUAL_FUNDS_CUTOFF_DATE
+                                  CUSTOMER_BEHAVIOUR_SEGMENT_MAP, MUTUAL_FUNDS_CUTOFF_DATE, FIRST_INVESTMENT_TYPE
                                   )
 from datetime import timedelta
 from dateutil.relativedelta import relativedelta
@@ -31,7 +31,37 @@ def generate_facts(conn, num_of_events):
         conn.execute(create_fact_investment_table)
         conn.execute(create_fact_transaction_table)
 
-    RUN_COUNTER +=1
+        event_time = np.empty(num_of_events, dtype=object)
+        
+        user_ids = np.empty(num_of_events, dtype=object)
+        
+        event_type_ids = np.empty(num_of_events, dtype=object)
+        
+        wallet_ids = np.empty(num_of_events, dtype=object)
+        
+        device_types = np.empty(num_of_events, dtype=object)
+        
+        is_money_movement_activities = np.empty(num_of_events, dtype=bool)
+        
+        transaction_type_ids = np.empty(num_of_events, dtype=object)
+        
+        transaction_ids = np.empty(num_of_events, dtype=object)
+        
+        investment_ids = np.empty(num_of_events, dtype=object)
+        
+        last_transaction_id = 0
+        last_investment_id = 0
+        
+        #event_ids = np.empty(num_of_events, dtype=np.int64)
+        
+        transaction_amounts = np.zeros(num_of_events, dtype=np.float64)
+        transaction_statuses = np.empty(num_of_events, dtype = object)
+        
+        # new user signups
+        total_signups = len(users_data)
+        
+        start_position = 0
+        end_position = total_signups
 
     #populate all possible signups within the project duration
     users_data = conn.execute(f'''SELECT user_id, signup_date, kyc_completed, is_activated_user, wallet_activation_timeframe, customer_behaviour_segment, device_type, supposed_activation_date,
@@ -46,37 +76,7 @@ def generate_facts(conn, num_of_events):
 
     wallet_id_map = dict(zip(user_wallet_data["user_id"],user_wallet_data["wallet_id"]))
 
-    event_time = np.empty(num_of_events, dtype=object)
-
-    user_ids = np.empty(num_of_events, dtype=object)
-
-    event_type_ids = np.empty(num_of_events, dtype=object)
-
-    wallet_ids = np.empty(num_of_events, dtype=object)
-
-    device_types = np.empty(num_of_events, dtype=object)
-
-    is_money_movement_activities = np.empty(num_of_events, dtype=bool)
-
-    transaction_type_ids = np.empty(num_of_events, dtype=object)
-
-    transaction_ids = np.empty(num_of_events, dtype=object)
-
-    investment_ids = np.empty(num_of_events, dtype=object)
-
-    last_transaction_id = 0
-    last_investment_id = 0
-
-    #event_ids = np.empty(num_of_events, dtype=np.int64)
-
-    transaction_amounts = np.zeros(num_of_events, dtype=np.float64)
-    transaction_statuses = np.empty(num_of_events, dtype = object)
-
-    # new user signups
-    total_signups = len(users_data)
-
-    start_position = 0
-    end_position = total_signups
+    
 
     dtypes = np.array([device_type_map.get(uid) for uid in users_data["user_id"]])
 
@@ -644,6 +644,17 @@ def generate_facts(conn, num_of_events):
     
     withdrawals_df = recently_redeemed_investments_df[withdrawal_mask]
     reinvestments_df = recently_redeemed_investments_df[reinvestment_mask]
+
+    investment_type_probabilities = (
+        reinvestments_df["customer_behaviour_segment"]
+        .map(
+            lambda segment: CUSTOMER_BEHAVIOUR_SEGMENT_MAP[segment][
+                                        "investment_type_probability"
+                                    ]
+        )
+    )
+
+    reinvestments_df["investment_type"] =[ np.random.choice(FIRST_INVESTMENT_TYPE, p=prob) for prob in investment_type_probabilities]
     
     successful_withdrawals_frac = np.random.uniform(0.9, 0.98)
     successful_reinvestments_frac = np.random.uniform(0.9,0.96)
@@ -654,7 +665,7 @@ def generate_facts(conn, num_of_events):
     successful_reinvestments_df = reinvestments_df.sample(frac=successful_reinvestments_frac)
     unsuccessful_reinvestments_df = reinvestments_df.drop(index=successful_reinvestments_df.index)
 
-    return_dict = wallet_withdrawal_events(conn, context, successful_withdrawals_df, unsuccessful_reinvestments_df, last_transaction_id, wallet_ids, user_ids, transaction_statuses,
+    return_dict = wallet_withdrawal_events(conn, context, successful_withdrawals_df, unsuccessful_withdrawals_df, last_transaction_id, wallet_ids, user_ids, transaction_statuses,
                                            transaction_amounts, event_type_ids, transaction_type_ids, is_money_movement_activities, event_time, 
                                            device_types, transaction_ids, start_position)
 

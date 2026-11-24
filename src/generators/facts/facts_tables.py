@@ -15,13 +15,9 @@ from src.logic.helper_functions import (signup_completion_events, app_login_even
                                          assets_sale_events, assets_sale_investment_proceeds_wallet_transfer_events, wallet_withdrawal_events )
 from src.logic.EventContext import (load_event_context)
 
-RUN_COUNTER = 1
+def generate_facts(conn, context, num_of_events, run_counter, transaction_start_date, transaction_end_date):
 
-def generate_facts(conn, num_of_events):
-
-    context = load_event_context(conn)
-
-    if RUN_COUNTER == 1:
+    if run_counter == 1:
 
         create_fact_user_table = DDL_FACT_USER_EVENT_PATH.read_text()
         create_fact_investment_table = DDL_FACT_INVESTMENT_POSITION_PATH.read_text()
@@ -57,16 +53,18 @@ def generate_facts(conn, num_of_events):
         transaction_amounts = np.zeros(num_of_events, dtype=np.float64)
         transaction_statuses = np.empty(num_of_events, dtype = object)
         
-        # new user signups
-        total_signups = len(users_data)
         
-        start_position = 0
-        end_position = total_signups
-
     #populate all possible signups within the project duration
     users_data = conn.execute(f'''SELECT user_id, signup_date, kyc_completed, is_activated_user, wallet_activation_timeframe, customer_behaviour_segment, device_type, supposed_activation_date,
     is_immediate_login
-    FROM dim_user where signup_date between '{DEFAULT_TRANSACTION_START_DATE}' and '{DEFAULT_TRANSACTION_END_DATE}' order by signup_date''').df()
+    FROM dim_user where signup_date between '{transaction_start_date}' and '{transaction_end_date}' order by signup_date''').df()
+
+    # new user signups
+    total_signups = len(users_data)
+            
+    start_position = 0
+    end_position = total_signups
+    
 
     all_users_data = conn.execute('''SELECT user_id, device_type from dim_user''').df()
     
@@ -76,8 +74,6 @@ def generate_facts(conn, num_of_events):
 
     wallet_id_map = dict(zip(user_wallet_data["user_id"],user_wallet_data["wallet_id"]))
 
-    
-
     dtypes = np.array([device_type_map.get(uid) for uid in users_data["user_id"]])
 
     print("Null device types for the users line 76:",pd.isna(dtypes).sum())
@@ -86,7 +82,7 @@ def generate_facts(conn, num_of_events):
 
     #new user logins
     new_users_logins = conn.execute(f'''SELECT user_id, signup_date, kyc_completed, is_activated_user, customer_behaviour_segment FROM dim_user
-    where signup_date between '{DEFAULT_TRANSACTION_START_DATE}' and '{DEFAULT_TRANSACTION_END_DATE}' AND is_immediate_login = True order by signup_date''').df()
+    where signup_date between '{transaction_start_date}' and '{transaction_end_date}' AND is_immediate_login = True order by signup_date''').df()
     
     immediate_login_timeframe = np.random.randint(IMMEDIATE_LOGINS_TIME_FRAME[0],IMMEDIATE_LOGINS_TIME_FRAME[1], size=len(new_users_logins))
     
@@ -99,18 +95,15 @@ def generate_facts(conn, num_of_events):
     uids = new_users_logins["user_id"]
     dtypes=[device_type_map.get(uid) for uid in uids]
 
-    print("Missing device types for the users line 95:",pd.isna(dtypes).sum())
 
     app_login_events(conn,context,start_position, end_position, user_ids, uids, event_time, etime, device_types, dtypes, event_type_ids)
 
-    print("Missing event time values line 95:", pd.isna(event_time[start_position:end_position]).sum())
     
     #kyc_completed_users
     kyc_completed_users = conn.execute(f'''
-            SELECT * FROM dim_user where kyc_completed = True AND kyc_completion_date between '{DEFAULT_TRANSACTION_START_DATE}' and '{DEFAULT_TRANSACTION_END_DATE}' order by signup_date
+            SELECT * FROM dim_user where kyc_completed = True AND kyc_completion_date between '{transaction_start_date}' and '{transaction_end_date}' order by signup_date
 ''').df()
 
-    
     # start activation by logging in
     start_position = end_position
     end_position = start_position + len(kyc_completed_users)
@@ -120,11 +113,7 @@ def generate_facts(conn, num_of_events):
     dtypes = [device_type_map.get(uid) for uid in kyc_completed_users["user_id"]]
     etime = kyc_completed_users["kyc_completion_date"] - pd.to_timedelta(random_offset, unit='m')
 
-    print("Missing device types for the users line 116:",pd.isna(dtypes).sum())
-
     app_login_events(conn, context, start_position, end_position, user_ids,kyc_completed_users["user_id"],event_time,etime,device_types,dtypes,event_type_ids)
-
-    print("Missing event time values line 114:", pd.isna(event_time[start_position:end_position]).sum())
 
 
     #activate kyc
@@ -134,17 +123,12 @@ def generate_facts(conn, num_of_events):
     etime = pd.to_datetime(kyc_completed_users["kyc_completion_date"])
     dtypes = [device_type_map.get(uid) for uid in kyc_completed_users["user_id"]]
 
-    print("Missing device types for the users line 130:",pd.isna(dtypes).sum())
-
     kyc_completion_events(conn, context, start_position, end_position, user_ids, kyc_completed_users["user_id"], 
                           event_time, etime, device_types, dtypes, event_type_ids)
 
-    print("Missing event time values line 127:", pd.isna(event_time[start_position:end_position]).sum())
-
-
     #wallet activation
     wallet_activated_users = conn.execute(f'''
-            SELECT * FROM dim_user where supposed_activation_date::DATE between '{DEFAULT_TRANSACTION_START_DATE}' and '{DEFAULT_TRANSACTION_END_DATE}' AND is_activated_user = True order by signup_date
+            SELECT * FROM dim_user where supposed_activation_date::DATE between '{transaction_start_date}' and '{transaction_end_date}' AND is_activated_user = True order by signup_date
     ''').df()
 
     total_wallet_activated_users = len(wallet_activated_users)
@@ -167,8 +151,6 @@ def generate_facts(conn, num_of_events):
 
     last_transaction_id = return_dict['last_transaction_id']
     end_position = return_dict['updated_end_position']
-
-    print("Missing event time values line 154:", pd.isna(event_time[start_position:end_position]).sum())
     
 
     #let's create the initial investment -- login, review_plan_options then drop off for some users, and for others, they will make an investment after reviewing the plan options. We will create a new dataframe to hold the users who made an investment and their corresponding investment details.
@@ -176,7 +158,7 @@ def generate_facts(conn, num_of_events):
     #these users will just login and review plan options, but will not make an investment. We will create a new dataframe to hold the users who made an investment and their corresponding investment details.
 
     wallet_activated_users = conn.execute(f'''
-            SELECT * FROM dim_user where supposed_activation_date::DATE between '{DEFAULT_TRANSACTION_START_DATE}' and '{DEFAULT_TRANSACTION_END_DATE}' AND is_activated_user = True order by signup_date
+            SELECT * FROM dim_user where supposed_activation_date::DATE between '{transaction_start_date}' and '{transaction_end_date}' AND is_activated_user = True order by signup_date
     ''').df()
 
     customer_subset_1 = wallet_activated_users.sample(frac = 0.55, random_state=1)
@@ -195,9 +177,6 @@ def generate_facts(conn, num_of_events):
     dtypes = [device_type_map.get(uid) for uid in customer_subset_1["user_id"]]
     app_login_events(conn, context, start_position, end_position, user_ids, uids, event_time,etime, device_types, dtypes, event_type_ids)
 
-    print("Null device types for the users line 200:",pd.isna(dtypes).sum())
-
-    print("Missing event time values line 179:", pd.isna(event_time[start_position:end_position]).sum())
 
 
     start_position = end_position
@@ -206,15 +185,12 @@ def generate_facts(conn, num_of_events):
     uids = customer_subset_1["user_id"]
     dtypes = [device_type_map.get(uid) for uid in customer_subset_1["user_id"]]
 
-    print("Null device types for the users line 209:",pd.isna(dtypes).sum())
-
     random_offset = np.random.randint(2, 6, size=total_customer_subset_1)
 
     review_time = pd.to_datetime(etime) + pd.to_timedelta(random_offset,unit='m')
 
     review_plan_options_events(context,start_position, end_position, user_ids, uids, event_time,review_time, event_type_ids, device_types, dtypes)
 
-    print("Missing event time values line 194:", pd.isna(event_time[start_position:end_position]).sum())
 
     # These are the users who will make an investment
 
@@ -229,18 +205,15 @@ def generate_facts(conn, num_of_events):
     #The user creates first investment here
 
     #logs in first
-
     start_position = end_position
     end_position = start_position + total_customer_subset_2
 
     uids = customer_subset_2["user_id"]
     etime = pd.to_datetime(customer_subset_2["wallet_activated_at"]) + pd.to_timedelta(customer_subset_2["mins_to_first_investment"], unit='m')
 
-    print("Missing last login values:", pd.isna(customer_subset_2["wallet_activated_at"]).sum())
 
     dtypes = [device_type_map.get(uid) for uid in customer_subset_2["user_id"]]
 
-    print("Null device types for the users line 243:",pd.isna(dtypes).sum())
 
     app_login_events(conn, context, start_position, end_position, user_ids, uids, event_time, etime, device_types, dtypes, event_type_ids)
 
@@ -250,13 +223,11 @@ def generate_facts(conn, num_of_events):
     uids = customer_subset_2["user_id"]
     dtypes = [device_type_map.get(uid) for uid in customer_subset_2["user_id"]]
 
-    print("Null device types for the users line 253:",pd.isna(dtypes).sum())
 
     random_offset = np.random.randint(1,4,size=total_customer_subset_2)
 
     review_time = pd.to_datetime(etime) + pd.to_timedelta(random_offset, unit='m')
 
-    print("Missing review time values line 230:", pd.isna(review_time).sum())
 
     review_plan_options_events(context, start_position, end_position, user_ids, uids, event_time,review_time, event_type_ids, device_types, dtypes)
 
@@ -268,7 +239,6 @@ def generate_facts(conn, num_of_events):
     uids = customer_subset_2["user_id"]
     dtypes = np.array([device_type_map.get(uid) for uid in customer_subset_2["user_id"]])
 
-    print("Null device types for the users line 271:",pd.isna(dtypes).sum())
 
     investment_type_df = pd.DataFrame({
         'user_id':customer_subset_2["user_id"],
@@ -291,16 +261,12 @@ def generate_facts(conn, num_of_events):
     first_inv_type = plan_selected_df["first_investment_type"]
     plan_selection_time = plan_selected_df["plan_selection_time"]
 
-    print("Missing plan selection time values line 263:", pd.isna(plan_selection_time).sum())
     dtypes = [device_type_map.get(uid) for uid in uids]
 
-    print("Null device types for the users line 297:",pd.isna(dtypes).sum())
 
     investment_creation_dict = investment_creation_events(conn, context, start_position, end_position, user_ids, uids,wallet_ids, event_time, plan_selection_time, first_inv_type,
                                                           device_types, dtypes, is_money_movement_activities, transaction_ids, last_transaction_id, transaction_type_ids,
                                                           event_type_ids, transaction_amounts, transaction_statuses, investment_ids, last_investment_id)
-
-    print("Missing event time values line 270:", pd.isna(event_time[start_position:end_position]).sum())
 
     last_transaction_id = investment_creation_dict["last_transaction_id"]
     all_investments_df = investment_creation_dict["all_investments_df"]
@@ -353,11 +319,9 @@ def generate_facts(conn, num_of_events):
     etime = login_engagement_events['event_time']
     dtypes = [device_type_map.get(uid) for uid in login_engagement_events['user_id']]
 
-    print("Null device types for the users line 357:",pd.isna(dtypes).sum())
 
     app_login_events(conn, context, start_position, end_position, user_ids, uids, event_time, etime, device_types, dtypes, event_type_ids)
 
-    print("Missing event time values line 326:", pd.isna(event_time[start_position:end_position]).sum())
 
     start_position = end_position
     end_position = start_position + len(engagement_events)
@@ -374,7 +338,6 @@ def generate_facts(conn, num_of_events):
     uids = wallet_funding_events['user_id']
     dtypes = [device_type_map.get(uid) for uid in wallet_funding_events['user_id']]
 
-    print("Null device types for the users line 378:",pd.isna(dtypes).sum())
 
     return_dict = create_wallet_funding_events(conn, context, start_position, end_position, user_ids,uids,wallet_ids, event_time, wallet_funding_events['event_time'], last_transaction_id,
                                                 device_types, dtypes, is_money_movement_activities, event_type_ids,
@@ -383,7 +346,6 @@ def generate_facts(conn, num_of_events):
     last_transaction_id = return_dict['last_transaction_id']
     updated_end_position = return_dict['updated_end_position']
 
-    print("Missing event time values line 351:", pd.isna(event_time[start_position:end_position]).sum())
 
     start_position = updated_end_position
     end_position = start_position + len(new_investment_creation_events)
@@ -391,8 +353,6 @@ def generate_facts(conn, num_of_events):
     uids = new_investment_creation_events['user_id']
     etime = new_investment_creation_events['event_time']
     dtypes = [device_type_map.get(uid) for uid in new_investment_creation_events['user_id']]
-
-    print("Null device types for the users line 395:",pd.isna(dtypes).sum())
 
     inv_type = new_investment_creation_events['investment_type']
 

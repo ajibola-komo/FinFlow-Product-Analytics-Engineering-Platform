@@ -16,6 +16,7 @@ from src.generators.facts.fact_wallet_balance import generate_wallet_balance
 from src.generators.dimensions.dim_transaction_type import generate_transaction_types
 from src.config.paths import DB_DIR, FINFLOW_DB_PATH
 from src.Tests.validator.validate_raw_data import validate_data_frames
+from src.logic.EventContext import load_event_context
 
 load_dotenv()
 
@@ -29,7 +30,7 @@ def create():
             #conn.execute(f'DROP TABLE IF EXISTS "{table_name}" CASCADE')
         
         
-    
+        context = load_event_context(conn)
         generate_dates(conn)
         generate_products(conn)
         generate_event_types(conn)
@@ -38,7 +39,7 @@ def create():
         generate_users(conn,5_000)
         generate_list_of_wallets(conn)
         generate_wallet_balance(conn)
-        generate_facts(conn,10_000_000)
+        generate_facts(conn,context, 10_000_000)
         #validate_data_frames(conn)
 
     

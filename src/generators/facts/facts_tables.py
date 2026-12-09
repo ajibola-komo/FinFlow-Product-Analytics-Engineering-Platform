@@ -365,8 +365,6 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     end_position = return_dict["updated_end_position"]
     last_investment_id = return_dict["last_investment_id"]
 
-    all_investments_df["investment_status"] = np.select([all_investments_df["investment_maturity_date"] < pd.Timestamp.today()],["Matured"],default="Active")
-
     all_investments_df["customer_behaviour_segment"] = all_investments_df["user_id"].map(cbs_map)
 
     conn.register('all_investments_df', all_investments_df)
@@ -404,7 +402,11 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     conn.execute('''INSERT INTO FACT_INVESTMENT_POSITION SELECT * FROM INVESTMENT_DF''')
 
     conn.unregister('investment_df')
-    
+
+    conn.execute('''
+            UPDATE fact_investment_position set investment_status = 'Matured' where investment_status = 'Active' and 
+            investment_maturity_date IS NOT NULL and investment_maturity_date <= '{transaction_end_date}'
+    ''')
     #let's split into vestable investments and saleable investments
 
     vestable_investments_df = conn.execute('''SELECT * FROM FACT_INVESTMENT_POSITION where tenure_days IS NOT NULL AND investment_maturity_date IS NOT NULL AND 
@@ -436,7 +438,7 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     early_withdrawal_mask = vestable_investments_df["requests_early_withdrawal"] == True
     vested_invested_mask = vestable_investments_df["requests_early_withdrawal"] == False
 
-    vestable_investments_df.loc[early_withdrawal_mask,"investment_status"] = "Withdrawn Early"
+    vestable_investments_df.loc[early_withdrawal_mask,"investment_status"] = "Withdrawn_Early"
     vestable_investments_df.loc[vested_invested_mask,"investment_status"] = "Redeemed"
 
     early_withrawal_df = (vestable_investments_df.loc[early_withdrawal_mask].copy())
@@ -446,7 +448,6 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     dtypes = [device_type_map.get(uid) for uid in early_withrawal_df['user_id']]
 
-    print("Null device types for the users line 455:",pd.isna(dtypes).sum())
 
 
     #let's create the simulate early withdrawal events
@@ -574,8 +575,21 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
         "days_held_before_sale",
         "redemption_request_login_date",
         "review_current_investment_date"
-    ]
-)
+    ])
+
+    conn.register('saleable_investments_df',saleable_investments_df)
+
+    #update salebale investments
+    
+
+    #update vestable investments
+
+    
+
+    #update early withdrawal investments
+    
+    
+
     start_position = end_position
 
     #let's simulate wallet withdrawals for recently matured investments
@@ -681,12 +695,7 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     # vestable - early_withdrawal_df and vested_investment_df
     # saleable - saleable_investments_df
 
-    vestable_investments_df = pd.concat([early_withrawal_dataframe, vested_investments_dataframe], ignore_index=True)
-
-    saleable_investments.loc[saleable_investments_df.index] = saleable_investments_df
-
-    all_investments_df = pd.concat([active_investments_df, vestable_investments_df, saleable_investments], ignore_index = True)
-
+    
 
 
     total_events = end_position

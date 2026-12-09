@@ -1033,10 +1033,22 @@ def early_withdrawal_requests_events(conn:DuckDBPyConnection,context:any, start_
     update_wallet_balance(conn, early_withdrawal_requests_df['user_id'], early_withdrawal_requests_df['amount_paid_out'],
                           transaction_ids[start_position:end_position],event_times[start_position:end_position]  )
 
+
+    conn.register('early_withdrawal_df', early_withdrawal_df)
+
+    conn.execute('''
+            UPDATE FACT_INVESTMENT_POSITION f set f.investment_status = e.investment_status, f.is_withdrawn_early = e.is_withdrawn_early, 
+            f.penalty_amount = e.penalty_amount, f.amount_paid_out = e.amount_paid_out, f.early_withdrawal_date = e.early_withdrawal_date, 
+            f.early_withdrawal_date_id = e.early_withdrawal_date_id, f.last_updated_at = e.last_updated_at
+            FROM early_withdrawal_df e
+            WHERE f.investment_id = e.investment_id
+    ''')
+
+    conn.unregister('early_withdrawal_df')
+
     return {
         'last_transaction_id':last_transaction_id,
-        'updated_end_position':updated_end_position,
-        'early_withdrawal_df':early_withdrawal_df
+        'updated_end_position':updated_end_position
     }
 
 def vested_investments_events(context:any, start_position:int, end_position:int, user_ids:list[int], event_time:list[pd.Timestamp], event_type_ids:list[int], device_types:list[str], dtypes:list[str],
@@ -1082,9 +1094,17 @@ def vested_investments_proceeds_transfer_events(conn:DuckDBPyConnection, context
     update_wallet_balance(conn,vested_investment_df['user_id'], vested_investment_df['amount_paid_out'],
                           transaction_ids[start_position:end_position],event_time[start_position:end_position]  )
 
+    conn.register('vested_investment_df', vested_investment_df)
+
+    conn.execute('''
+    UPDATE FACT_INVESTMENT_POSITION f set f.investment_status = v.investment_status, 
+    f.amount_paid_out = v.amount_paid_out, f.last_updated_at = v.last_updated_at FROM vested_investment_df v WHERE f.investment_id = v.investment_id
+''')
+
+    conn.unregister('vested_investment_df')
+
     return {
-        'last_transaction_id':last_transaction_id,
-        'vested_investments_df':vested_investment_df
+        'last_transaction_id':last_transaction_id
     }
         
 def assets_sale_events(context:any, start_position:int, end_position:int, user_ids:list[int], event_time:list[pd.Timestamp], event_type_ids:list[int], device_types:list[str], dtypes:list[str],
@@ -1131,9 +1151,25 @@ def assets_sale_investment_proceeds_wallet_transfer_events(conn:DuckDBPyConnecti
 
     update_wallet_balance(conn, saleable_investment_df['user_id'], transaction_amounts[start_position:end_position], transaction_ids[start_position:end_position], event_time[start_position:end_position])
 
+    conn.register('saleable_investment_df', saleable_investment_df)
+
+    conn.execute('''
+            UPDATE FACT_INVESTMENT_POSITION f set f.investment_status = s.investment_status, 
+            f.is_withdrawn_early = s.is_withdrawn_early,f.redemption_request_date = s.redemption_request_date,
+            f.amount_paid_out = s.amount_paid_out, f.last_updated_at = s.last_updated_at FROM saleable_investment_df s 
+            WHERE f.investment_id = s.investment_id
+    ''')
+
+    conn.unregister('saleable_investment_df')
+
+    update_fact_transaction_table(
+        conn, [transaction_ids[start_position:end_position]], [wallet_ids[start_position:end_position]],
+        [transaction_type_ids[start_position:end_position]], [transaction_amounts[start_position:end_position]], 
+        [transaction_statuses[start_position:end_position]], [event_time[start_position:end_position]]
+    )
+
     return {
-        'last_transaction_id': last_transaction_id,
-        'saleable_investments_df':saleable_investment_df
+        'last_transaction_id': last_transaction_id
     }
 
 def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wallet_withdrawal_df:pd.DataFrame, unsuccessful_wallet_withdrawal_df:pd.DataFrame,
@@ -1214,7 +1250,6 @@ def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wa
         'last_transaction_id':last_transaction_id
     }
 
-
 def reinvestment_events(conn:DuckDBPyConnection, context:any, successful_reinvestments_df:pd.DataFrame, unsuccessful_reinvestments_df:pd.DataFrame,
                         last_transaction_id:int, wallet_ids:list[int], user_ids:list[int], transaction_statuses:list[str], transaction_amounts:list[float], event_type_id:list[int], 
                         transaction_type_id:list[int], is_money_movement_activity:list[bool], event_time:list[pd.Timestamp], device_type:list[str], transaction_ids:list[int], investment_type:list[str],
@@ -1245,8 +1280,7 @@ def reinvestment_events(conn:DuckDBPyConnection, context:any, successful_reinves
                                                  is_money_movement_activity, transaction_ids, last_transaction_id, transaction_type_id, event_type_id, transaction_amounts,
                                                  transaction_statuses, successful_reinvestment_amount, investment_ids, last_investment_id)
 
-        return {
-            'all_investments_df':return_dict['all_investments_df'], 
+        return { 
             'last_transaction_id':return_dict['last_transaction_id'],
             'last_investment_id':return_dict['last_investment_id']
         }
@@ -1370,12 +1404,48 @@ def wallet_reinvestment_events(conn:DuckDBPyConnection, context:any, start_posit
     all_investments_df['early_withdrawal_date_id'] = pd.NA
     all_investments_df['created_at'] = all_investments_df['investment_start_date']
     all_investments_df['last_updated_at'] = all_investments_df['investment_start_date']
+
+    conn.register('all_investments_df',all_investments_df)
+
+    conn.execute(''' INSERT INTO FACT_INVESTMENT_POSITION SELECT * FROM all_investments_df ''')
+
+    conn.unregister('all_investments_df')
+
+    update_fact_transaction_table(conn, [transaction_ids[start_position:end_position]], [wallet_ids[start_position:end_position]],
+            [transaction_type_ids[start_position:end_position]],[transaction_amounts[start_position:end_position]],
+            [transaction_statuses[start_position:end_position]], [event_times[start_position:end_position]])
         
     return {
-        'all_investments_df':all_investments_df, 'last_transaction_id':last_transaction_id,'last_investment_id':last_investment_id
+        'last_transaction_id':last_transaction_id,
+        'last_investment_id':last_investment_id
         }
 
-    
+def update_fact_transaction_table(conn:DuckDBPyConnection, tran_ids:list[int], wids:list[int],tran_type_ids:list[int],tran_amount:list[float], tran_status:list[str],
+                                  tran_time:list[pd.Timestamp]):
+
+    transaction_df = pd.DataFrame({
+        'transaction_id':tran_ids,
+        'wallet_id':wids,
+        'transaction_type_id':tran_type_ids,
+        'transaction_amount':tran_amount,
+        'transaction_status':tran_status,
+        'transaction_timestamp':pd.to_datetime(tran_time),
+        'transaction_date_id':pd.to_datetime(tran_time).strftime("%Y%m%d")
+    })
+
+    conn.register('transaction_df',transaction_df)
+
+    conn.execute('''
+                    INSERT INTO FACT_TRANSACTION(transaction_id,wallet_id, transaction_type_id, transaction_amount, transaction_status, transaction_timestamp, transaction_date_id)
+                    SELECT * FROM transaction_df
+                    WHERE NOT EXISTS (
+    SELECT 1
+    FROM FACT_TRANSACTION f
+    WHERE f.transaction_id = transaction_df.transaction_id
+)
+    ''')
+
+    conn.unregister('transaction_df')
 
 
 

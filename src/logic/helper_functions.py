@@ -649,7 +649,7 @@ def create_investment_amount(conn:DuckDBPyConnection, uids:list[int], unique_ids
 
     return investments_df
 
-def create_engagement_events(engagement_sample_df:pd.DataFrame) -> dict:
+def create_engagement_events(engagement_sample_df:pd.DataFrame, transaction_end_date) -> dict:
 
     """
         Returns a data dictionary with the following events:
@@ -670,7 +670,7 @@ def create_engagement_events(engagement_sample_df:pd.DataFrame) -> dict:
     for _, customer in engagement_sample_df.iterrows():
 
         simulation_start = customer["last_login_at"]
-        simulation_end = TODAY
+        simulation_end = transaction_end_date
 
         delta = relativedelta(simulation_end, simulation_start)
 
@@ -1247,7 +1247,8 @@ def reinvestment_events(conn:DuckDBPyConnection, context:any, successful_reinves
 
         return {
             'all_investments_df':return_dict['all_investments_df'], 
-            'last_transaction_id':return_dict['last_transaction_id'],'last_investment_id':return_dict['last_investment_id']
+            'last_transaction_id':return_dict['last_transaction_id'],
+            'last_investment_id':return_dict['last_investment_id']
         }
 
 def wallet_reinvestment_events(conn:DuckDBPyConnection, context:any, start_position:int, end_position:int, user_ids:list[int], uids:list[int], wallet_ids:list[int], 

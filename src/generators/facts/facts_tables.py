@@ -1,24 +1,25 @@
 import numpy as np
 import pandas as pd
+
 from src.config.paths import (DDL_FACT_USER_EVENT_PATH, FACT_USER_EVENT_PARQUET_PATH, 
                               FACT_INVESTMENT_POSITION_PARQUET_PATH, DDL_FACT_INVESTMENT_POSITION_PATH, DDL_FACT_TRANSACTION_PATH, FACT_TRANSACTION_PARQUET_PATH,
                               FACT_WALLET_BALANCE_PARQUET_PATH, USERS_PARQUET_PATH, WALLETS_PARQUET_PATH)
 from src.config.constants import (DEFAULT_TRANSACTION_START_DATE, DEFAULT_TRANSACTION_END_DATE, IMMEDIATE_LOGINS_TIME_FRAME, KYC_ACTIVATION_TIMEFRAME,
-                                  CUSTOMER_BEHAVIOUR_SEGMENT_MAP, MUTUAL_FUNDS_CUTOFF_DATE, FIRST_INVESTMENT_TYPE
+                                  CUSTOMER_BEHAVIOUR_SEGMENT_MAP, MUTUAL_FUNDS_CUTOFF_DATE, FIRST_INVESTMENT_TYPE, DEFAULT_SIGNUP_START_DATE
                                   )
-from datetime import timedelta
-from dateutil.relativedelta import relativedelta
-from src.logic.helper_functions import (signup_completion_events, app_login_events, get_last_login, kyc_completion_events,
-                                        wallet_activation_events, review_plan_options_events, plan_selection_events, plan_ids_allocation, build_investment_creation_users_dataframe,
-                                        investment_creation_events, get_customer_behaviour_segment, create_engagement_events, review_current_investment_events, create_wallet_funding_events,
+from src.logic.helper_functions import (signup_completion_events, app_login_events, kyc_completion_events,
+                                        wallet_activation_events, review_plan_options_events, plan_selection_events, build_investment_creation_users_dataframe,
+                                        investment_creation_events, create_engagement_events, review_current_investment_events, create_wallet_funding_events,
                                         new_investment_creation, early_withdrawal_requests_events, vested_investments_events, vested_investments_proceeds_transfer_events,
-                                         assets_sale_events, assets_sale_investment_proceeds_wallet_transfer_events, wallet_withdrawal_events )
+                                         assets_sale_events, assets_sale_investment_proceeds_wallet_transfer_events, wallet_withdrawal_events, reinvestment_events)
 from src.logic.EventContext import (load_event_context)
 
 def generate_facts(conn, context, num_of_events, run_counter, transaction_start_date, transaction_end_date):
 
-    if run_counter == 1:
+    context = load_event_context(context)
 
+    if run_counter == 1:
+        #this is the first run, we will create the fact tables and populate them with data
         create_fact_user_table = DDL_FACT_USER_EVENT_PATH.read_text()
         create_fact_investment_table = DDL_FACT_INVESTMENT_POSITION_PATH.read_text()
         create_fact_transaction_table = DDL_FACT_TRANSACTION_PATH.read_text()
@@ -54,21 +55,16 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
         transaction_statuses = np.empty(num_of_events, dtype = object)
         
         
-    #populate all possible signups within the project duration
+    #populate all possible signups within the run duration
     users_data = conn.execute(f'''SELECT user_id, signup_date, kyc_completed, is_activated_user, wallet_activation_timeframe, customer_behaviour_segment, device_type, supposed_activation_date,
     is_immediate_login
     FROM dim_user where signup_date between '{transaction_start_date}' and '{transaction_end_date}' order by signup_date''').df()
 
-    # new user signups
-    total_signups = len(users_data)
-            
-    start_position = 0
-    end_position = total_signups
+    all_users_data = conn.execute(f'''SELECT user_id, device_type from dim_user where signup_date between '{DEFAULT_SIGNUP_START_DATE}' 
+    AND '{transaction_end_date}' ''').df()
     
-
-    all_users_data = conn.execute('''SELECT user_id, device_type from dim_user''').df()
-    
-    user_wallet_data = conn.execute(f'''SELECT user_id, wallet_id, wallet_created_at, wallet_activated_at from dim_wallet''').df()
+    user_wallet_data = conn.execute(f'''SELECT user_id, wallet_id, wallet_created_at, wallet_activated_at from dim_wallet 
+    where wallet_created_at between '{DEFAULT_SIGNUP_START_DATE}' AND '{transaction_end_date}' ''').df()
 
     device_type_map = dict(zip(all_users_data["user_id"],all_users_data["device_type"]))
 
@@ -76,9 +72,14 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     dtypes = np.array([device_type_map.get(uid) for uid in users_data["user_id"]])
 
-    print("Null device types for the users line 76:",pd.isna(dtypes).sum())
+    # new user signups
+    total_signups = len(users_data)
+                
+    start_position = 0
+    end_position = total_signups
 
-    signup_completion_events(context, start_position, end_position, user_ids, users_data["user_id"], event_time, users_data["signup_date"],device_types, dtypes,event_type_ids)
+    signup_completion_events(context, start_position, end_position, user_ids, users_data["user_id"], event_time, 
+                            users_data["signup_date"],device_types, dtypes,event_type_ids)
 
     #new user logins
     new_users_logins = conn.execute(f'''SELECT user_id, signup_date, kyc_completed, is_activated_user, customer_behaviour_segment FROM dim_user
@@ -126,9 +127,11 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     kyc_completion_events(conn, context, start_position, end_position, user_ids, kyc_completed_users["user_id"], 
                           event_time, etime, device_types, dtypes, event_type_ids)
 
-    #wallet activation
+    #wallet activation events
     wallet_activated_users = conn.execute(f'''
-            SELECT * FROM dim_user where supposed_activation_date::DATE between '{transaction_start_date}' and '{transaction_end_date}' AND is_activated_user = True order by signup_date
+            SELECT * FROM dim_user WHERE supposed_activation_date::DATE 
+            BETWEEN '{transaction_start_date}' AND '{transaction_end_date}' 
+            AND is_activated_user = True ORDER BY signup_date
     ''').df()
 
     total_wallet_activated_users = len(wallet_activated_users)
@@ -140,14 +143,12 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     etime = wallet_activated_users["supposed_activation_date"]
     dtypes = [device_type_map.get(uid) for uid in wallet_activated_users["user_id"]]
     wids = [wallet_id_map.get(uid) for uid in wallet_activated_users["user_id"]]
-
-    print("Missing device types values line 153",pd.isna(dtypes).sum())
     
     return_dict = wallet_activation_events(
-        conn, context, start_position, end_position,user_ids, uids, event_time, etime,
-    device_types, dtypes, event_type_ids, wallet_ids, wids, is_money_movement_activities, transaction_type_ids, transaction_ids, transaction_amounts,
-    transaction_statuses, last_transaction_id
-    )
+    conn, context, start_position, end_position,user_ids, uids, event_time, etime,
+    device_types, dtypes, event_type_ids, wallet_ids, wids, is_money_movement_activities, 
+    transaction_type_ids, transaction_ids, transaction_amounts,
+    transaction_statuses, last_transaction_id)
 
     last_transaction_id = return_dict['last_transaction_id']
     end_position = return_dict['updated_end_position']
@@ -158,7 +159,7 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     #these users will just login and review plan options, but will not make an investment. We will create a new dataframe to hold the users who made an investment and their corresponding investment details.
 
     wallet_activated_users = conn.execute(f'''
-            SELECT * FROM dim_user where supposed_activation_date::DATE between '{transaction_start_date}' and '{transaction_end_date}' AND is_activated_user = True order by signup_date
+            SELECT * FROM dim_user where supposed_activation_date::DATE between '{DEFAULT_TRANSACTION_START_DATE}' and '{transaction_end_date}' AND is_activated_user = True order by signup_date
     ''').df()
 
     customer_subset_1 = wallet_activated_users.sample(frac = 0.55, random_state=1)
@@ -176,8 +177,6 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     etime = pd.to_datetime(customer_subset_1['last_login_at']) + pd.to_timedelta(random_offset, unit='m')
     dtypes = [device_type_map.get(uid) for uid in customer_subset_1["user_id"]]
     app_login_events(conn, context, start_position, end_position, user_ids, uids, event_time,etime, device_types, dtypes, event_type_ids)
-
-
 
     start_position = end_position
     end_position = start_position + total_customer_subset_1
@@ -304,7 +303,7 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     [active_users_sample, low_activity_users_sample],
     ignore_index=True)
 
-    engagement_dict = create_engagement_events(engagement_sample_df)
+    engagement_dict = create_engagement_events(engagement_sample_df, transaction_end_date)
 
     login_engagement_events = engagement_dict['login_events']
     engagement_events = engagement_dict['engagement_events']
@@ -339,7 +338,8 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     dtypes = [device_type_map.get(uid) for uid in wallet_funding_events['user_id']]
 
 
-    return_dict = create_wallet_funding_events(conn, context, start_position, end_position, user_ids,uids,wallet_ids, event_time, wallet_funding_events['event_time'], last_transaction_id,
+    return_dict = create_wallet_funding_events(conn, context, start_position, end_position, user_ids,uids,wallet_ids, event_time, 
+                                               wallet_funding_events['event_time'], last_transaction_id,
                                                 device_types, dtypes, is_money_movement_activities, event_type_ids,
                                                 transaction_type_ids, transaction_ids, transaction_amounts, transaction_statuses)
 
@@ -360,9 +360,6 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
                                           is_money_movement_activities, transaction_ids, last_transaction_id, transaction_type_ids, event_type_ids, transaction_amounts, 
                                           transaction_statuses, investment_ids, last_investment_id)
 
-    print("Missing event time values line 365:", pd.isna(event_time[start_position:end_position]).sum())
-
-    
     last_transaction_id = return_dict["last_transaction_id"]
     all_investments_df = pd.concat([all_investments_df, return_dict["all_investments_df"]],ignore_index=True)
     end_position = return_dict["updated_end_position"]
@@ -380,14 +377,45 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     conn.unregister('all_investments_df')
 
-    #let's split into vestable investments and saleable investments
-    vestable_investments_df = all_investments_df[(all_investments_df["tenure_days"].notna()) & (all_investments_df["investment_maturity_date"].notna()) & (all_investments_df["investment_status"] == "Matured")].copy()
+    investment_positions_df = pd.DataFrame({
+            "investment_id":all_investments_df["investment_id"],
+            "user_id":all_investments_df["user_id"],
+            "wallet_id":all_investments_df["wallet_id"],
+            "plan_id":all_investments_df["plan_id"],
+            "amount_invested":all_investments_df["amount_invested"],
+            "expected_maturity_value":all_investments_df["expected_maturity_value"],
+            "investment_start_date":all_investments_df["investment_start_date"],
+            "investment_start_date_id": all_investments_df["investment_start_date_id"],
+            "investment_maturity_date":all_investments_df["investment_maturity_date"],
+            "investment_maturity_date_id":all_investments_df["investment_maturity_date_id"],
+            "investment_status":all_investments_df["investment_status"],
+            "is_withdrawn_early":all_investments_df["is_withdrawn_early"],
+            "penalty_amount":all_investments_df["penalty_amount"],
+            "amount_paid_out":all_investments_df["amount_paid_out"],
+            "redemption_request_date":all_investments_df["redemption_request_date"],
+            "early_withdrawal_date":all_investments_df["early_withdrawal_date"],
+            "early_withdrawal_date_id":all_investments_df["early_withdrawal_date_id"],
+            "created_at":all_investments_df["created_at"],
+            "last_updated_at":all_investments_df["last_updated_at"]
+        })
+    
+    conn.register("investment_df",investment_positions_df)
+    
+    conn.execute('''INSERT INTO FACT_INVESTMENT_POSITION SELECT * FROM INVESTMENT_DF''')
 
-    saleable_investments = all_investments_df[pd.isna(all_investments_df["tenure_days"]) & (all_investments_df["investment_start_date"] <= MUTUAL_FUNDS_CUTOFF_DATE)].copy()
+    conn.unregister('investment_df')
+    
+    #let's split into vestable investments and saleable investments
+
+    vestable_investments_df = conn.execute('''SELECT * FROM FACT_INVESTMENT_POSITION where tenure_days IS NOT NULL AND investment_maturity_date IS NOT NULL AND 
+    AND investment_status = 'Matured'
+    ''').df()
+
+    saleable_investments = conn.execute(f'''SELECT * FROM FACT_INVESTMENT_POSITION where tenure_days IS NULL AND investment_start_date <= '{MUTUAL_FUNDS_CUTOFF_DATE}' ''').df()
 
     saleable_investments_df = saleable_investments.sample(frac=0.45,random_state=42)
 
-    active_investments_df = all_investments_df[(all_investments_df["tenure_days"].notna()) & (all_investments_df["investment_status"] == "Active")].copy()
+    active_investments_df = conn.execute('''SELECT * FROM FACT_INVESTMENT_POSITION where tenure_days IS NOT NULL AND investment_status = 'Active' ''').df()
 
 
     # simulate early withdrawal requests for vestable investments based on customer behaviour segment probabilities
@@ -632,6 +660,20 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     last_transaction_id = return_dict['last_transaction_id']
     end_position = return_dict['updated_end_position']
 
+    # let's model reinvestment events for users who have chosen to reinvest their matured investment proceeds
+    start_position = end_position
+    end_position = start_position + len(successful_reinvestments_df)
+
+    return_dict = reinvestment_events(
+        conn, context, successful_reinvestments_df, unsuccessful_reinvestments_df, last_transaction_id, wallet_ids, user_ids, transaction_statuses,
+        transaction_amounts, event_type_ids, transaction_type_ids, is_money_movement_activities, event_time, device_types, transaction_ids,
+        reinvestments_df["investment_type"], investment_ids, last_investment_id, start_position, end_position
+    )
+
+    all_reinvestments = return_dict['all_investments_df']
+    last_transaction_id = return_dict['last_transaction_id']
+    last_investment_id = return_dict['last_investment_id']
+
     
     print("Null date values ", pd.isna(event_time[:end_position]).sum())
     print("Null device types",pd.isna(device_types[:end_position]).sum())
@@ -645,7 +687,7 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     all_investments_df = pd.concat([active_investments_df, vestable_investments_df, saleable_investments], ignore_index = True)
 
-    #all_investments_df = all_investments_df.drop(['plan_name','tenure_days','penalty_rate_pct'])
+
 
     total_events = end_position
 
@@ -688,34 +730,8 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     conn.execute('''INSERT INTO fact_transaction SELECT * FROM tr_events''')
 
-    #conn.execute(f'''COPY fact_transaction TO '{FACT_TRANSACTION_PARQUET_PATH}' (FORMAT PARQUET)''')
 
-    investment_positions_df = pd.DataFrame({
-        "investment_id":all_investments_df["investment_id"],
-        "user_id":all_investments_df["user_id"],
-        "wallet_id":all_investments_df["wallet_id"],
-        "plan_id":all_investments_df["plan_id"],
-        "amount_invested":all_investments_df["amount_invested"],
-        "expected_maturity_value":all_investments_df["expected_maturity_value"],
-        "investment_start_date":all_investments_df["investment_start_date"],
-        "investment_start_date_id": all_investments_df["investment_start_date_id"],
-        "investment_maturity_date":all_investments_df["investment_maturity_date"],
-        "investment_maturity_date_id":all_investments_df["investment_maturity_date_id"],
-        "investment_status":all_investments_df["investment_status"],
-        "is_withdrawn_early":all_investments_df["is_withdrawn_early"],
-        "penalty_amount":all_investments_df["penalty_amount"],
-        "amount_paid_out":all_investments_df["amount_paid_out"],
-        "redemption_request_date":all_investments_df["redemption_request_date"],
-        "early_withdrawal_date":all_investments_df["early_withdrawal_date"],
-        "early_withdrawal_date_id":all_investments_df["early_withdrawal_date_id"],
-        "created_at":all_investments_df["created_at"],
-        "last_updated_at":all_investments_df["last_updated_at"]
-    })
-
-    conn.register("investment_df",investment_positions_df)
-
-    conn.execute('''INSERT INTO FACT_INVESTMENT_POSITION SELECT * FROM INVESTMENT_DF''')
-
+   
     conn.execute(f'''COPY FACT_INVESTMENT_POSITION TO '{FACT_INVESTMENT_POSITION_PARQUET_PATH}' (FORMAT PARQUET) ''')
 
     df_raw = pd.DataFrame({

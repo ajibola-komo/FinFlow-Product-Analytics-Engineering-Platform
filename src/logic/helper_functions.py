@@ -1183,6 +1183,8 @@ def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wa
     if not successful_wallet_withdrawal_df.empty:
 
         position = start_position
+        wallet_balance_map = get_current_wallet_balance(conn, successful_wallet_withdrawal_df['user_id'])
+        
 
         for index, row in successful_wallet_withdrawal_df.iterrows():
 
@@ -1193,14 +1195,16 @@ def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wa
             transaction_type_id[position] = context.wallet_withdrawal_transaction_type_id
             is_money_movement_activity[position] = True
 
-            wallet_balance_df = get_current_wallet_balance(conn, [row['user_id']])
-            tran_amount = wallet_balance_df['current_balance'].iloc[0] * row['withdrawal_percentage']
+            current_balance = wallet_balance_map[row['user_id']]
+            tran_amount = current_balance * row['withdrawal_percentage']
 
             transaction_amounts[position] = tran_amount
 
             event_time[position] = row['action_time']
 
             deduct_wallet_balance(conn, [row['user_id']], [tran_amount], [transaction_ids[position]], [event_time[position]])
+
+            wallet_balance_map[row['user_id']] = current_balance - tran_amount
 
             device_type[position] = row['device_type']
 
@@ -1209,6 +1213,11 @@ def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wa
 
             position+=1
             last_transaction_id = last_transaction_id + 1
+
+        update_fact_transaction_table(conn, [transaction_ids[start_position:position]], [wallet_ids[start_position:position]],
+                                      [transaction_type_id[start_position:position]],[transaction_amounts[start_position:position]],
+                                      [transaction_statuses[start_position:position]],[event_time[start_position:position]])
+        start_position = position
     else:
         position = start_position
         last_transaction_id = last_transaction_id
@@ -1223,7 +1232,7 @@ def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wa
             user_ids[position] = row['user_id']
             wallet_ids[position] = row['wallet_id']
             transaction_ids[position] = last_transaction_id + 1
-            event_type_id[position] = context.wallet_withdrawal_event_type_id
+            event_type_id[position] = context.withdrawal_failed_event_type_id
             transaction_type_id[position] = context.wallet_withdrawal_transaction_type_id
             is_money_movement_activity[position] = True
             
@@ -1241,6 +1250,12 @@ def wallet_withdrawal_events(conn:DuckDBPyConnection, context:any, successful_wa
             
             position+=1
             last_transaction_id = last_transaction_id + 1
+
+        end_position = position
+        update_fact_transaction_table(conn, [transaction_ids[start_position:end_position]], [wallet_ids[start_position:end_position]],
+                                      [transaction_type_id[start_position:end_position]], [transaction_amounts[start_position:end_position]],
+                                      transaction_statuses[start_position:end_position],[event_time[start_position:end_position]])
+        
     else:
         position = position
         last_transaction_id = last_transaction_id

@@ -72,7 +72,7 @@ def kyc_completion_events(conn: DuckDBPyConnection,context:any,start_position:in
                           event_type_ids:list[int]) -> None:
 
     user_ids[start_position:end_position] = uids
-    event_times[start_position:end_position]= event_time
+    event_times[start_position:end_position] = event_time
     device_types[start_position:end_position] = dtypes
     
     event_type_ids[start_position:end_position] = [context.kyc_completed_event_type_id] * len(uids)

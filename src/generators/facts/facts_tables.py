@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 
 from src.config.paths import (DDL_FACT_USER_EVENT_PATH, FACT_USER_EVENT_PARQUET_PATH, 
-                              FACT_INVESTMENT_POSITION_PARQUET_PATH, DDL_FACT_INVESTMENT_POSITION_PATH, DDL_FACT_TRANSACTION_PATH, FACT_TRANSACTION_PARQUET_PATH,
+                              FACT_INVESTMENT_POSITION_PARQUET_PATH, DDL_FACT_INVESTMENT_POSITION_PATH, DDL_FACT_TRANSACTION_PATH, 
+                              FACT_TRANSACTION_PARQUET_PATH,
                               FACT_WALLET_BALANCE_PARQUET_PATH, USERS_PARQUET_PATH, WALLETS_PARQUET_PATH)
 from src.config.constants import (DEFAULT_TRANSACTION_START_DATE, DEFAULT_TRANSACTION_END_DATE, IMMEDIATE_LOGINS_TIME_FRAME, KYC_ACTIVATION_TIMEFRAME,
                                   CUSTOMER_BEHAVIOUR_SEGMENT_MAP, MUTUAL_FUNDS_CUTOFF_DATE, FIRST_INVESTMENT_TYPE, DEFAULT_SIGNUP_START_DATE
@@ -72,7 +73,7 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     dtypes = np.array([device_type_map.get(uid) for uid in users_data["user_id"]])
 
-    # new user signups
+    # new user signups in this run
     total_signups = len(users_data)
                 
     start_position = 0
@@ -101,8 +102,10 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     
     #kyc_completed_users
-    kyc_completed_users = conn.execute(f'''
-            SELECT * FROM dim_user where kyc_completed = True AND kyc_completion_date between '{transaction_start_date}' and '{transaction_end_date}' order by signup_date
+    kyc_completed_users = conn.execute(
+        f'''
+            SELECT * FROM dim_user where kyc_completed = True 
+            AND kyc_completion_date between '{transaction_start_date}' and '{transaction_end_date}' order by signup_date
 ''').df()
 
     # start activation by logging in
@@ -725,20 +728,7 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     
     transactions_df = main_df[main_df["transaction_id"].notna()].copy()
 
-    transaction_events_df = pd.DataFrame({
-        "transaction_id":transactions_df["transaction_id"],
-        "wallet_id":transactions_df["wallet_id"],
-        "transaction_type_id":transactions_df["transaction_type_id"],
-        "transaction_amount":transactions_df["transaction_amount"],
-        "transaction_status": transactions_df["transaction_status"],
-        "transaction_timestamp":transactions_df["event_time"],
-        "transaction_date_id":transactions_df["event_date_id"]
-    })
-
-    conn.register("tr_events",transaction_events_df)
-
-    conn.execute('''INSERT INTO fact_transaction SELECT * FROM tr_events''')
-
+    
 
    
     conn.execute(f'''COPY FACT_INVESTMENT_POSITION TO '{FACT_INVESTMENT_POSITION_PARQUET_PATH}' (FORMAT PARQUET) ''')

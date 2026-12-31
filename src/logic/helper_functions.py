@@ -101,8 +101,9 @@ def wallet_activation_events(conn: DuckDBPyConnection, context: any, start_posit
             2) generate_wallet_funding_amount() function to create the funding amounts based on the user's customer behaviour segment.
             3) update_wallet_balance() function to update the fact_wallet_balance table with the updated transaction amounts.
             4) activate_wallet() to update the dim_wallet table
+            5) Update fact_transaction table with the wallet funding transaction details.
         
-        Returns the last_transaction_id and updated end position after updating the wallet balance for the given users.
+        Returns the last_transaction_id and updated_end_position after updating the wallet balance for the given users.
     
     """
     #first we need to login the users before they can activate their wallets through funding. So we will call the app_login_events() function to login the users first.
@@ -118,7 +119,6 @@ def wallet_activation_events(conn: DuckDBPyConnection, context: any, start_posit
     app_login_events(conn, context, start_position, end_position, user_ids, uids, event_times, login_times, device_types, dtypes, event_type_ids)
 
     uids = uids.tolist()
-
     
     df1 = conn.execute('''select user_id, supposed_activation_date, last_login_at from dim_user where user_id = ? and last_login_at IS NULL''',[uids]).df()
 
@@ -157,6 +157,9 @@ def wallet_activation_events(conn: DuckDBPyConnection, context: any, start_posit
     update_wallet_balance(conn, uids, tran_amount, tran_ids, event_time)
 
     activate_wallet(conn, uids, event_time)
+
+    update_fact_transaction_table(conn, tran_ids, wids, [transaction_type_ids[start_position:end_position]],tran_amount,
+                                  [transaction_statuses[start_position:end_position]],event_time)
 
 
     updated_end_position = end_position

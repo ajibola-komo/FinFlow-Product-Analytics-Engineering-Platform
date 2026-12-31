@@ -406,22 +406,19 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     conn.unregister('investment_df')
 
-    conn.execute('''
+    conn.execute(f'''
             UPDATE fact_investment_position set investment_status = 'Matured' where investment_status = 'Active' and 
             investment_maturity_date IS NOT NULL and investment_maturity_date <= '{transaction_end_date}'
     ''')
     #let's split into vestable investments and saleable investments
 
-    vestable_investments_df = conn.execute('''SELECT * FROM FACT_INVESTMENT_POSITION where tenure_days IS NOT NULL AND investment_maturity_date IS NOT NULL AND 
+    vestable_investments_df = conn.execute('''SELECT * FROM FACT_INVESTMENT_POSITION where tenure_days IS NOT NULL AND investment_maturity_date IS NOT NULL
     AND investment_status = 'Matured'
     ''').df()
 
     saleable_investments = conn.execute(f'''SELECT * FROM FACT_INVESTMENT_POSITION where tenure_days IS NULL AND investment_start_date <= '{MUTUAL_FUNDS_CUTOFF_DATE}' ''').df()
 
     saleable_investments_df = saleable_investments.sample(frac=0.45,random_state=42)
-
-    active_investments_df = conn.execute('''SELECT * FROM FACT_INVESTMENT_POSITION where tenure_days IS NOT NULL AND investment_status = 'Active' ''').df()
-
 
     # simulate early withdrawal requests for vestable investments based on customer behaviour segment probabilities
 
@@ -463,7 +460,6 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
 
     last_transaction_id = return_dict['last_transaction_id']
     end_position = return_dict['updated_end_position']
-    early_withrawal_dataframe = return_dict['early_withdrawal_df']
 
     #model investment vests transactions for matured investments
 
@@ -497,7 +493,6 @@ def generate_facts(conn, context, num_of_events, run_counter, transaction_start_
     print("Missing event time values line 452: ",pd.isna(event_time[start_position:end_position]).sum())
 
     last_transaction_id = return_dict['last_transaction_id']
-    vested_investments_dataframe = return_dict['vested_investments_df']
 
     
     # now let's model asset sales

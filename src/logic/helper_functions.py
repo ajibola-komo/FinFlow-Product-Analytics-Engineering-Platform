@@ -110,19 +110,9 @@ def wallet_activation_events(conn: DuckDBPyConnection, context: any, start_posit
 
     random_offset = np.random.randint(5,15, size=len(uids))
 
-    print("Null event times for the users",pd.isna(event_time).sum())
-
     login_times = pd.to_datetime(event_time) - pd.to_timedelta(random_offset, unit='m')
 
-    print("Null Login times for the users",pd.isna(login_times).sum())
-
     app_login_events(conn, context, start_position, end_position, user_ids, uids, event_times, login_times, device_types, dtypes, event_type_ids)
-
-    uids = uids.tolist()
-    
-    df1 = conn.execute('''select user_id, supposed_activation_date, last_login_at from dim_user where user_id = ? and last_login_at IS NULL''',[uids]).df()
-
-    print("Users with no last login timestamp",df1)
 
     start_position = end_position
     end_position = start_position + len(uids)
@@ -134,10 +124,8 @@ def wallet_activation_events(conn: DuckDBPyConnection, context: any, start_posit
     event_times[start_position:end_position] = event_time
     device_types[start_position:end_position] = dtypes
 
-    
     event_type_ids[start_position:end_position] = [context.wallet_funded_event_type_id] * len(uids)
 
-    
     transaction_type_ids[start_position:end_position] = [context.wallet_funding_transaction_type_id] * len(uids)
 
     wallet_ids[start_position:end_position] = wids
